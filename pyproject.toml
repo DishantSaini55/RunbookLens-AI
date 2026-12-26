@@ -1,0 +1,21 @@
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+src = ["backend", "tests", "scripts"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM", "RUF"]
+ignore = ["B008", "RUF001", "RUF002", "RUF003"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["app"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["backend", "tests"]
+addopts = "--strict-markers"
+markers = [
+  "real_llm: calls the configured LLM; opt in with RUN_REAL_LLM_TESTS=1",
+  "models: downloads and runs the real embedding and reranking models",
+]
+filterwarnings = ["ignore::DeprecationWarning"]

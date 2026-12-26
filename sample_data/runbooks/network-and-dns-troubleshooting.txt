@@ -1,0 +1,33 @@
+Network and DNS Troubleshooting
+Synthetic sample document. Owner: Network Operations.
+
+1. Scope
+This runbook covers name resolution, packet loss and VPN problems between the data centers
+Rotterdam (RTM) and Gdansk (GDN).
+
+2. DNS resolution fails
+Symptoms: applications log "Temporary failure in name resolution" or error code NET-2001.
+Step 1: Query the internal resolver directly with "dig @10.20.0.53 <name>".
+Step 2: If the resolver does not answer, fail over to the secondary resolver 10.30.0.53.
+Step 3: In Kubernetes, check the CoreDNS pods: "kubectl -n kube-system get pods -l k8s-app=kube-dns".
+Step 4: If CoreDNS restarts repeatedly, look for a forwarding loop. The log then contains the text
+"Loop detected". Remove the loop from the Corefile and restart CoreDNS.
+Internal records have a time to live of 60 seconds, so a corrected record is visible after one minute.
+
+3. Packet loss between sites
+Step 1: Measure the path with "mtr -rwc 100 <host>". Loss that starts at one hop and continues to the
+end points to that hop. Loss at a single middle hop only is normal rate limiting.
+Step 2: Check the size of packets. The inter-site tunnel has an MTU of 1400 bytes. Larger packets
+with the do-not-fragment flag are dropped, which looks like a hanging TLS handshake.
+Step 3: If loss is above 2 percent for 5 minutes, move traffic to the backup link RTM-GDN-B.
+
+4. VPN clients cannot connect
+Step 1: Check that the client uses version 5.2 or later. Older versions are rejected since March 2025.
+Step 2: Error VPN-691 means that the certificate on the device has expired. The user must enroll the
+device again in the self-service portal.
+Step 3: If all users are affected, restart the service "strongswan" on vpn-gw-01, wait 2 minutes,
+then restart it on vpn-gw-02. Never restart both gateways at the same time.
+
+5. Escalation
+Contact the carrier hotline when both inter-site links are down. The contract number is stored in the
+service inventory.

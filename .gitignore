@@ -1,0 +1,41 @@
+# Secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Runtime data: databases, vector stores, uploads, logs
+/data/
+*.db
+*.db-shm
+*.db-wal
+*.sqlite3
+chroma/
+*.log
+logs/
+
+# Python
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+*.egg-info/
+
+# Node
+node_modules/
+frontend/dist/
+*.tsbuildinfo
+
+# Private documents belong in the app, never in the repository
+/private/
+
+# Editors and OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

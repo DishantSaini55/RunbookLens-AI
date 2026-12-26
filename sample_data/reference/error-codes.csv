@@ -1,0 +1,16 @@
+Code,Component,Meaning,First action,Severity
+DB-1001,PostgreSQL,Connection slots exhausted,Check pg_stat_activity and PgBouncer pools,High
+DB-1002,PostgreSQL,Password authentication failed,Compare the Vault secret version with the pod,High
+DB-1003,PostgreSQL,Host unreachable,Check security groups and the database host,Critical
+DB-1010,PostgreSQL,Replication lag above 30 seconds,Check disk throughput on the standby,Medium
+NET-2001,DNS,Name resolution failed,Query the internal resolver directly,High
+NET-2005,Network,TLS handshake timeout,Check the MTU of the inter-site tunnel,Medium
+VPN-691,VPN,Device certificate expired,Enroll the device again in the self-service portal,Low
+DEP-3001,Kubernetes,Image pull failed,Check the image tag and the registry token,Medium
+DEP-3002,Kubernetes,Container crash loop,Read the log of the previous container,High
+DEP-3003,Helm,Another operation is in progress,Roll back to the last deployed revision,Medium
+CACHE-4001,Redis,Memory limit reached,Check INFO memory and the eviction policy,High
+MQ-4101,RabbitMQ,Queue backlog above 10000 messages,Check the billing-worker consumers,High
+AUTH-5001,SSO,Clock skew above 5 minutes,Synchronize the server clock with chrony,High
+AUTH-5002,SSO,Signing certificate unknown,Import the new identity provider metadata,High
+AUTH-5003,SSO,User is not assigned to the application,Add the user to the application group,Low
