@@ -1,0 +1,65 @@
+# docker compose up --build            uses Ollama on this computer or an OpenAI-compatible API
+# docker compose --profile ollama up   also starts Ollama in a container
+#
+# Both ports are bound to this computer only. The application has no login.
+name: runbooklens
+
+services:
+  backend:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      APP_ENV: production
+      DATA_DIR: /app/data
+      ALLOWED_HOSTS: localhost,127.0.0.1
+      LLM_MODEL: ${LLM_MODEL:-qwen2.5:3b}
+      # Inside the container, 127.0.0.1 is the container itself.
+      OLLAMA_BASE_URL: ${DOCKER_OLLAMA_URL:-http://host.docker.internal:11434}
+    extra_hosts:
+      - host.docker.internal:host-gateway
+    ports:
+      - 127.0.0.1:8000:8000
+    volumes:
+      - app-data:/app/data
+      - model-cache:/app/models
+    restart: unless-stopped
+
+  frontend:
+    build: frontend
+    depends_on:
+      backend:
+        condition: service_healthy
+    ports:
+      - 127.0.0.1:8080:80
+    restart: unless-stopped
+
+  ollama:
+    image: ollama/ollama:0.40.26
+    profiles: [ollama]
+    volumes:
+      - ollama-models:/root/.ollama
+    healthcheck:
+      test: [CMD, ollama, list]
+      interval: 15s
+      retries: 5
+    restart: unless-stopped
+
+  # Downloads the model once, then exits.
+  ollama-model:
+    image: ollama/ollama:0.40.26
+    profiles: [ollama]
+    depends_on:
+      ollama:
+        condition: service_healthy
+    environment:
+      OLLAMA_HOST: ollama:11434
+    entrypoint: [ollama, pull, "${LLM_MODEL:-qwen2.5:3b}"]
+
+volumes:
+  app-data: # SQLite, ChromaDB, uploads and evaluation results
+  model-cache: # embedding and reranking models
+  ollama-models:

@@ -17,6 +17,7 @@ from app.agents import prompts
 from app.agents.claims import best_excerpt, invented_specifics, lexical_support
 from app.agents.conflicts import drop_older_versions, forbidden_command
 from app.agents.grounding import (
+    ATTACH_SUPPORT,
     OVERRULE_SUPPORT,
     build_context,
     confirm_claim,
@@ -278,7 +279,14 @@ def _validate(
     def cite(source_ids: list[int], text: str) -> list[int]:
         known = [source for source in dict.fromkeys(source_ids) if 1 <= source <= len(chunks)]
         if not known or not supported(text, [titled[source - 1] for source in known]):
-            return []
+            # The model may have named the wrong source. Accept another one on a clear match.
+            overlap, best = max(
+                ((lexical_support(text, source), -i) for i, source in enumerate(titled, 1)),
+                default=(0.0, 0),
+            )
+            if overlap < ATTACH_SUPPORT:
+                return []
+            known = [-best]
         markers = []
         for source in known:
             markers.append(numbering.setdefault(source, len(numbering) + 1))

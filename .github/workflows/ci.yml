@@ -1,0 +1,69 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: backend/requirements*.txt
+      - run: pip install --index-url https://download.pytorch.org/whl/cpu torch==2.16.0
+      - run: pip install -r backend/requirements-dev.txt
+      - run: ruff check .
+      - run: ruff format --check .
+      # Language, embedding and reranking models are replaced by fakes. No key is needed.
+      - run: pytest --cov=app --cov-report=term
+
+  frontend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run build
+
+  docker:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    needs: [backend, frontend]
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker compose up --build --detach --wait --wait-timeout 180
+      - name: Check the page, the API and that data survives a restart
+        run: |
+          curl -sf http://127.0.0.1:8080/ | grep -q RunbookLens
+          curl -sf http://127.0.0.1:8080/api/v1/health
+          curl -sf -X POST -H 'content-type: application/json' -d '{"title":"kept"}' \
+            http://127.0.0.1:8080/api/v1/conversations
+          docker compose down
+          docker compose up --detach --wait --wait-timeout 120
+          curl -sf http://127.0.0.1:8080/api/v1/conversations | grep -q kept
+          test "$(curl -s -o /dev/null -w '%{http_code}' -H 'Host: evil.example' http://127.0.0.1:8080/)" = 421
+      - if: failure()
+        run: docker compose logs

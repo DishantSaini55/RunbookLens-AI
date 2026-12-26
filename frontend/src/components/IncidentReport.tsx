@@ -27,7 +27,7 @@ export function IncidentReportView({ incident }: { incident: Incident }) {
         <ol className="list-decimal space-y-2 pl-5">
           {items.map((item, index) => (
             <li key={index} className="pl-1">
-              {item.step} {cite(item.citations)}{" "}
+              <WithCode text={item.step} /> {cite(item.citations)}{" "}
               {!item.documented && <Badge tone="warn">Not in the documents</Badge>}
             </li>
           ))}
@@ -69,10 +69,14 @@ export function IncidentReportView({ incident }: { incident: Incident }) {
           </Notice>
         )}
         <Section title="Summary">
-          <p>{report.summary}</p>
+          <p>
+            <WithCode text={report.summary} />
+          </p>
         </Section>
         <Section title="Impact">
-          <p>{report.impact}</p>
+          <p>
+            <WithCode text={report.impact} />
+          </p>
         </Section>
         {signals.lines > 0 && (
           <Section title="Found in the logs">
@@ -99,7 +103,7 @@ export function IncidentReportView({ incident }: { incident: Incident }) {
             <ul className="space-y-2">
               {report.possible_causes.map((cause, index) => (
                 <li key={index}>
-                  {cause.cause} {cite(cause.citations)}{" "}
+                  <WithCode text={cause.cause} /> {cite(cause.citations)}{" "}
                   <Badge tone={cause.basis === "documented" ? "good" : "warn"}>
                     {cause.basis === "documented" ? "Documented" : "Inferred"}
                   </Badge>
@@ -129,7 +133,9 @@ export function IncidentReportView({ incident }: { incident: Incident }) {
           <Section title="Still unknown">
             <ul className="list-disc space-y-1 pl-5">
               {report.missing_information.map((item) => (
-                <li key={item}>{item}</li>
+                <li key={item}>
+                  <WithCode text={item} />
+                </li>
               ))}
             </ul>
           </Section>
@@ -174,6 +180,19 @@ export function IncidentReportView({ incident }: { incident: Incident }) {
         </details>
       </div>
     </Panel>
+  );
+}
+
+/** Shows `commands` as code. The report is plain text otherwise. */
+function WithCode({ text }: { text: string }) {
+  return text.split(/`([^`]+)`/).map((part, index) =>
+    index % 2 ? (
+      <code key={index} className="rounded bg-sunken px-1 py-0.5 font-mono text-[0.85em]">
+        {part}
+      </code>
+    ) : (
+      part
+    ),
   );
 }
 

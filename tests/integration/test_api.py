@@ -158,7 +158,7 @@ def test_settings_are_validated_persisted_and_free_of_secrets(client, make_conta
     assert updated["values"]["top_k"] == 7
     assert updated["documents_to_reindex"] == 1
     bad = client.put(f"{API}/settings", json={"chunk_overlap": 600})
-    assert (bad.status_code, "chunk_overlap" in bad.json()["error"]["message"]) == (422, True)
+    assert (bad.status_code, "Chunk overlap" in bad.json()["error"]["message"]) == (422, True)
     assert client.put(f"{API}/settings", json={"openai_api_key": "x"}).status_code == 422
     assert make_container().runtime().top_k == 7
     text = (client.get(f"{API}/settings").text + client.get(f"{API}/providers").text).lower()
@@ -226,7 +226,7 @@ def test_incident_report_follows_the_newest_procedure(client, llm):
     draft.possible_causes = []
     draft.troubleshooting_steps = [
         DraftStep(step="Clear the cache with `FLUSHALL`", source_ids=[1]),
-        DraftStep(step="Expire price keys", source_ids=[1]),
+        DraftStep(step="Expire price keys", source_ids=[7]),  # wrong number, clear match
         DraftStep(step="Schedule quarterly training for depot managers", source_ids=[1]),
     ]
     llm.outputs["IncidentDraft"] = [draft]
