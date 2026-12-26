@@ -158,3 +158,10 @@ def test_secrets_are_redacted_and_context_is_kept():
         assert secret not in cleaned
     assert "user=bob" in cleaned
     assert "@db:5432/orders" in cleaned
+
+
+def test_list_numbers_are_not_invented_values():
+    source = "Rotate the logs. Restart the service after 30 seconds."
+    answer = "Steps:\n\n1. Rotate the logs.\n2) Restart the service after 30 seconds."
+    assert c.invented_specifics(answer, [source]) == []
+    assert c.invented_specifics(answer.replace("30", "45"), [source]) == ["45"]

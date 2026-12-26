@@ -14,7 +14,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import selectinload
 
 from app.agents import prompts
-from app.agents.claims import best_excerpt, invented_specifics, lexical_support
+from app.agents.claims import best_excerpt, invented_specifics, lexical_support, split_claims
 from app.agents.conflicts import drop_older_versions, forbidden_command
 from app.agents.grounding import (
     ATTACH_SUPPORT,
@@ -90,6 +90,8 @@ _VARIABLE = re.compile(
     r"\b(?![45]\d\d\b)(?:0x[0-9a-f]+|[0-9a-f]{8}-[0-9a-f-]{27}|\d+(?:\.\d+)*)\b", re.IGNORECASE
 )
 
+_TABLE_ROW = re.compile(r"\w: [^|`\n]+ \| \w[\w ]*: ")
+
 
 def analyze_logs(logs: str) -> LogSignals:
     """Count error messages after masking values, so repeated errors group together."""
@@ -137,14 +139,21 @@ class IncidentService:
         signals = analyze_logs(request.logs)
         evidence, outdated = drop_older_versions(self._collect_evidence(request, signals, params))
         texts, chunks, _ = build_context(evidence, params.max_context_chars)
-        draft = llm.structured(self._messages(request, signals, texts, chunks), IncidentDraft)
-        given = f"{request.title}\n{request.description}\n{request.logs}"
+        messages = self._messages(request, signals, texts, chunks)
+        draft = llm.structured(messages, IncidentDraft)
+        if chunks and not (draft.troubleshooting_steps or draft.recovery_and_verification):
+            # Small models sometimes retell a past incident and stop. Ask once more for the steps.
+            draft = llm.structured([*messages, ("human", prompts.INCIDENT_STEPS)], IncidentDraft)
+        services = ", ".join(request.affected_services)
+        given = f"{request.title}\n{services}\n{request.description}\n{request.logs}"
 
         def supported(claim: str, sources: list[str]) -> bool:
             overlap = max(lexical_support(claim, source) for source in sources)
             return overlap >= OVERRULE_SUPPORT or confirm_claim(claim, sources, llm)
 
-        report, citations = _validate(draft, texts, chunks, given, supported)
+        report, citations = _validate(
+            draft, texts, chunks, given, request.description[:600], supported
+        )
         report["validation_notes"].extend(
             f"{name} was left out because a newer version of it was found." for name in outdated
         )
@@ -261,10 +270,13 @@ def _validate(
     texts: list[str],
     chunks: list[RetrievedChunk],
     given: str,
+    description: str,
     supported: Callable[[str, list[str]], bool],
 ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     """Keep only what the evidence allows.
 
+    * The summary and the impact describe this incident, so the user's input must support them. A
+      source about a past incident does not count.
     * Source numbers that do not exist, or do not support the statement, are removed.
     * A "documented" cause without a source becomes "inferred".
     * A step is marked as general advice when it has no source, and dropped when it contains a
@@ -293,6 +305,16 @@ def _validate(
             citing.setdefault(source, []).append(text)
         return markers
 
+    def about_this_incident(text: str, field: str) -> str:
+        kept = [
+            claim.text
+            for claim in split_claims(text)
+            if not invented_specifics(claim.text, [given]) and supported(claim.text, [given])
+        ]
+        if len(kept) < len(split_claims(text)):
+            notes.append(f"Statements that your input does not support were removed from {field}.")
+        return " ".join(kept)
+
     causes = []
     for cause in draft.possible_causes:
         markers = cite(cause.source_ids, cause.cause)
@@ -305,9 +327,15 @@ def _validate(
             }
         )
 
+    seen: set[str] = set()
+
     def steps(items: list[DraftStep]) -> list[dict[str, Any]]:
         kept = []
         for item in items:
+            key = re.sub(r"\W+", " ", item.step).strip().lower()
+            if key in seen or _TABLE_ROW.search(item.step):
+                continue  # a repeated step, or a copied table row, which is no action
+            seen.add(key)
             invented = invented_specifics(item.step, [*titled, given])
             if invented:
                 notes.append(
@@ -325,8 +353,8 @@ def _validate(
         return kept
 
     report = {
-        "summary": draft.summary,
-        "impact": draft.impact,
+        "summary": about_this_incident(draft.summary, "the summary") or description,
+        "impact": about_this_incident(draft.impact, "the impact") or "Not stated in the input.",
         "possible_causes": causes,
         "troubleshooting_steps": steps(draft.troubleshooting_steps),
         "recovery_and_verification": steps(draft.recovery_and_verification),

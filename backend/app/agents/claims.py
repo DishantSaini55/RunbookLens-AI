@@ -23,6 +23,7 @@ _BULLET = re.compile(r"^\s*(?:[-*+]|\d{1,2}[.)])\s+")
 # A sentence end, any markers that follow it, then the start of the next sentence.
 _SENTENCE = re.compile(r"[.!?](?:\s*\[\d{1,3}\])*(\s+)(?=[A-Z`*\"'(])")
 _ABBREVIATION = re.compile(r"(?:\b(?:e\.g|i\.e|etc|vs|approx|no)|\b\d)$", re.IGNORECASE)
+_LIST_NUMBER = re.compile(r"^[ \t]*\d{1,2}[.)][ \t]+", re.MULTILINE)
 _CODE = re.compile(r"`([^`\n]+)`")
 _NUMBER_WORDS = [
     "zero",
@@ -140,8 +141,9 @@ def invented_specifics(claim: str, sources: Sequence[str]) -> list[str]:
     """Numbers and inline code that no source contains.
 
     In a runbook a wrong number or command is the most harmful kind of error, and it can be
-    found without asking a model.
+    found without asking a model. The numbering of a list is not a statement.
     """
+    claim = _LIST_NUMBER.sub("", claim)
     corpus = re.sub(r"\s+", " ", "\n".join(sources)).lower()
     corpus += " " + " ".join(
         str(value) for value, word in enumerate(_NUMBER_WORDS) if re.search(rf"\b{word}\b", corpus)

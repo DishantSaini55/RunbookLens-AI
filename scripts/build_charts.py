@@ -41,6 +41,7 @@ def draw(
     top = maximum or max(v for group in values for v in group if v is not None)
     group_width = len(rows) * (BAR + GAP) - GAP
     width = max(
+        640,  # room for the legend
         LEFT * 2 + len(metrics) * group_width + (len(metrics) - 1) * GROUP_GAP + 24,
         560,
     )

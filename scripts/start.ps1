@@ -10,7 +10,7 @@ $backend = Start-Process $python -PassThru -NoNewWindow `
     -ArgumentList "-m", "uvicorn", "app.main:app", "--port", "8000", "--no-access-log"
 try {
     Write-Host "Open http://127.0.0.1:5173" -ForegroundColor Green
-    npm run dev --prefix (Join-Path $root "frontend") -- --host 127.0.0.1
+    npm run dev --prefix (Join-Path $root "frontend")
 }
 finally {
     if (-not $backend.HasExited) { taskkill /PID $backend.Id /T /F | Out-Null }

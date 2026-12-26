@@ -200,7 +200,7 @@ def test_incident_report_separates_facts_from_inference(client, llm):
     report = body["report"]
     assert [c["basis"] for c in report["possible_causes"]] == ["documented", "inferred"]
     assert [s["documented"] for s in report["troubleshooting_steps"]] == [True, False]
-    assert "rm -rf" in report["validation_notes"][0]
+    assert "rm -rf" in " ".join(report["validation_notes"])
     assert report["log_signals"]["top_errors"][0][1] == 3
     assert report["log_signals"]["error_codes"] == ["DB-1001"]
     assert "topsecret" not in response.text
@@ -238,8 +238,36 @@ def test_incident_report_follows_the_newest_procedure(client, llm):
         ("Schedule quarterly training for depot managers", False),
     ]
     assert [d["document_name"] for d in report["relevant_documents"]] == ["cache-recovery-2025.md"]
-    assert "not to run: FLUSHALL" in report["validation_notes"][0]
-    assert "cache-recovery-2023.md was left out" in report["validation_notes"][1]
+    notes = " ".join(report["validation_notes"])
+    assert "not to run: FLUSHALL" in notes
+    assert "cache-recovery-2023.md was left out" in notes
+
+
+def test_incident_report_does_not_retell_a_past_incident(client, llm):
+    past = b"# INC-2041\n\nThe API returned 503 from 09:12 to 10:47. 6200 orders were delayed."
+    upload(client, ("inc-2041.md", past))
+    retelling = incident_draft()
+    retelling.summary = "The order API returns 503. The outage lasted from 09:12 to 10:47."
+    retelling.impact = "6200 orders were delayed."
+    retelling.troubleshooting_steps = []
+    complete = retelling.model_copy(
+        update={
+            "troubleshooting_steps": [DraftStep(step="Limit the traffic", source_ids=[])],
+            "preventive_measures": [
+                DraftStep(step="Limit the traffic.", source_ids=[]),
+                DraftStep(step="Service: order-api | Tier: 1 | Owner: Order team", source_ids=[1]),
+            ],
+        }
+    )
+    llm.outputs["IncidentDraft"] = [retelling, complete]
+    body = {"title": "Order API down", "description": "The order API returns 503 errors."}
+    report = client.post(f"{API}/incidents", json=body).json()["report"]
+    assert len(llm.calls["IncidentDraft"]) == 2  # asked again, because there were no steps
+    assert report["summary"] == "The order API returns 503."
+    assert report["impact"] == "Not stated in the input."
+    assert [s["step"] for s in report["troubleshooting_steps"]] == ["Limit the traffic"]
+    assert report["preventive_measures"] == []  # a repeated step and a copied table row
+    assert "removed from the summary" in " ".join(report["validation_notes"])
 
 
 def test_incident_without_evidence_says_so(client):

@@ -117,17 +117,17 @@ export function IncidentReportView({ incident }: { incident: Incident }) {
         {steps(
           "Troubleshooting steps",
           report.troubleshooting_steps,
-          "The documents describe no steps for this incident.",
+          "No documented step was found.",
         )}
         {steps(
           "Recovery and verification",
           report.recovery_and_verification,
-          "The documents describe no recovery steps.",
+          "No documented recovery step was found.",
         )}
         {steps(
           "Preventive measures",
           report.preventive_measures,
-          "The documents describe no preventive measures.",
+          "No documented preventive measure was found.",
         )}
         {report.missing_information.length > 0 && (
           <Section title="Still unknown">
