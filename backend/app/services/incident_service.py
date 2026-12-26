@@ -15,7 +15,7 @@ from sqlalchemy.orm import selectinload
 
 from app.agents import prompts
 from app.agents.claims import best_excerpt, invented_specifics, lexical_support, split_claims
-from app.agents.conflicts import drop_older_versions, forbidden_command
+from app.agents.conflicts import drop_older_versions, forbidden_command, retells_event
 from app.agents.grounding import (
     ATTACH_SUPPORT,
     OVERRULE_SUPPORT,
@@ -34,6 +34,7 @@ from app.retrieval.retriever import HybridRetriever
 from app.retrieval.types import RetrievedChunk, SearchFilters
 
 MAX_LOG_LINES_IN_PROMPT = 40
+COPY_SUPPORT = 0.8  # share of words from which a sentence counts as copied
 
 
 class IncidentRequest(BaseModel):
@@ -305,11 +306,18 @@ def _validate(
             citing.setdefault(source, []).append(text)
         return markers
 
+    def copied(claim: str) -> bool:
+        """The sentence comes from a source and not from the input."""
+        from_source = max((lexical_support(claim, source) for source in titled), default=0.0)
+        return from_source >= COPY_SUPPORT and lexical_support(claim, given) < COPY_SUPPORT
+
     def about_this_incident(text: str, field: str) -> str:
         kept = [
             claim.text
             for claim in split_claims(text)
-            if not invented_specifics(claim.text, [given]) and supported(claim.text, [given])
+            if not invented_specifics(claim.text, [given])
+            and not copied(claim.text)
+            and supported(claim.text, [given])
         ]
         if len(kept) < len(split_claims(text)):
             notes.append(f"Statements that your input does not support were removed from {field}.")
@@ -331,7 +339,9 @@ def _validate(
 
     def steps(items: list[DraftStep]) -> list[dict[str, Any]]:
         kept = []
-        for item in items:
+        for draft_step in items:
+            step = re.sub(r"^\s*\d{1,2}[.)]\s+", "", draft_step.step)
+            item = draft_step.model_copy(update={"step": step})  # the report numbers the steps
             key = re.sub(r"\W+", " ", item.step).strip().lower()
             if key in seen or _TABLE_ROW.search(item.step):
                 continue  # a repeated step, or a copied table row, which is no action
@@ -348,13 +358,21 @@ def _validate(
                     f"A suggested step was removed because a source says not to run: {command}"
                 )
                 continue
+            best = max(
+                range(len(titled)),
+                key=lambda i: lexical_support(item.step, titled[i]),
+                default=None,
+            )
+            if best is not None and retells_event(item.step, chunks[best].document_name):
+                continue
             markers = cite(item.source_ids, item.step)
             kept.append({"step": item.step, "citations": markers, "documented": bool(markers)})
         return kept
 
     report = {
         "summary": about_this_incident(draft.summary, "the summary") or description,
-        "impact": about_this_incident(draft.impact, "the impact") or "Not stated in the input.",
+        "impact": about_this_incident(draft.impact, "the impact")
+        or "Your input does not clearly state an impact.",
         "possible_causes": causes,
         "troubleshooting_steps": steps(draft.troubleshooting_steps),
         "recovery_and_verification": steps(draft.recovery_and_verification),

@@ -21,6 +21,18 @@ _CONDITION = re.compile(r"\b(?:until|unless|before|without|while|when|if|during)
 _NEGATION = re.compile(r"\b(?:not|never|don't|avoid|instead of)\b", re.IGNORECASE)
 
 
+_PAST = re.compile(r"\b(?:was|were|had|did)\b", re.IGNORECASE)
+
+
+def retells_event(step: str, name: str) -> bool:
+    """A sentence such as "Traffic was limited", taken from the report of a past incident.
+
+    It says what happened then. It is no instruction for now.
+    """
+    words = set(re.findall(r"[a-z]+", name.lower()))
+    return bool(_EVENT & words) and _PAST.search(step) is not None
+
+
 def _version(name: str) -> tuple[str, tuple[int, ...]] | None:
     """The name without its version, and the version. None when the name shows no version."""
     stem = name.rsplit(".", 1)[0]

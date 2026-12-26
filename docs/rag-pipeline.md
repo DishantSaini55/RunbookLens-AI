@@ -126,4 +126,8 @@ The incident analyzer does not use the graph. It is one structured model call wi
    newer one is used. Reports of past incidents are never treated as versions.
 5. The model fills in a fixed schema and names its sources before it writes each step.
 6. A source must support the step that cites it. Otherwise the step is marked as not documented.
-7. A step is dropped when it has an invented command or number, or a command that a source forbids.
+7. A step is dropped when it has an invented command or number, a command that a source forbids, or
+   when it only tells what happened in a past incident.
+8. The summary and the impact are about this incident. A sentence stays only when the user's input
+   supports it. A sentence copied from a source is removed.
+9. A report without any step is requested once more.

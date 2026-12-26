@@ -245,16 +245,18 @@ def test_incident_report_follows_the_newest_procedure(client, llm):
 
 def test_incident_report_does_not_retell_a_past_incident(client, llm):
     past = b"# INC-2041\n\nThe API returned 503 from 09:12 to 10:47. 6200 orders were delayed."
+    past += b" No order was lost. Traffic was limited by the gateway."
     upload(client, ("inc-2041.md", past))
     retelling = incident_draft()
     retelling.summary = "The order API returns 503. The outage lasted from 09:12 to 10:47."
-    retelling.impact = "6200 orders were delayed."
+    retelling.impact = "6200 orders were delayed. No order was lost."
     retelling.troubleshooting_steps = []
     complete = retelling.model_copy(
         update={
-            "troubleshooting_steps": [DraftStep(step="Limit the traffic", source_ids=[])],
+            "troubleshooting_steps": [DraftStep(step="1. Limit the traffic", source_ids=[])],
             "preventive_measures": [
                 DraftStep(step="Limit the traffic.", source_ids=[]),
+                DraftStep(step="Traffic was limited by the gateway.", source_ids=[1]),
                 DraftStep(step="Service: order-api | Tier: 1 | Owner: Order team", source_ids=[1]),
             ],
         }
@@ -264,9 +266,9 @@ def test_incident_report_does_not_retell_a_past_incident(client, llm):
     report = client.post(f"{API}/incidents", json=body).json()["report"]
     assert len(llm.calls["IncidentDraft"]) == 2  # asked again, because there were no steps
     assert report["summary"] == "The order API returns 503."
-    assert report["impact"] == "Not stated in the input."
+    assert report["impact"] == "Your input does not clearly state an impact."
     assert [s["step"] for s in report["troubleshooting_steps"]] == ["Limit the traffic"]
-    assert report["preventive_measures"] == []  # a repeated step and a copied table row
+    assert report["preventive_measures"] == []  # a repeat, history and a table row
     assert "removed from the summary" in " ".join(report["validation_notes"])
 
 
