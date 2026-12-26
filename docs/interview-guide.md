@@ -9,8 +9,9 @@ next to it. Each section names the file to open.
 > page. RunbookLens answers questions from those documents and shows the passage behind every
 > statement. It combines keyword and vector search, reranks the results, and runs a LangGraph
 > workflow that checks its own evidence and its own claims. When the documents do not contain the
-> answer, it says so. I compared four pipelines on 57 labelled questions, and I can show where the
-> complex one helps and what it costs in time.
+> answer, it says so. I compared four pipelines on 57 labelled questions. Hybrid search with
+> reranking clearly improved the ranking. The agentic workflow did not beat it on this set and was
+> four times slower, and I can explain why.
 
 ## Algorithms
 
@@ -120,7 +121,12 @@ These are good stories, because they are real.
    about the full connection pool. Searching each signal on its own fixed it.
 6. **Two seconds too slow.** On Windows, `localhost` tries IPv6 first, and Ollama listens on IPv4.
    The first benchmark was thrown away and repeated.
-7. **The stop button stopped only the browser.** The server went on and saved the answer. Now the
+7. **A report described the wrong incident.** The model copied times and damage from an old
+   incident report into a new one. The summary and impact are now compared with the user's input, and
+   copied sentences are removed.
+8. **A metric was wrong.** It counted list numbers as invented values and made the workflow look
+   worse. Reading the flagged answers showed it. I fixed the metric and documented the change.
+9. **The stop button stopped only the browser.** The server went on and saved the answer. Now the
    closed connection ends the work.
 
 ## Questions to expect
@@ -128,6 +134,13 @@ These are good stories, because they are real.
 **How do you prevent hallucinations?** I reduce them, I do not prevent them. The model sees only
 retrieved passages, exact rules check numbers and commands, a second pass checks claims, and
 unsupported ones are removed. The benchmark shows what remains.
+
+**So is the agentic workflow worth it?** Not for this benchmark. Pipeline C reached the same key
+facts (83 percent each) in 1.1 instead of 4.2 seconds. The questions are short, and the first search
+usually finds the answer, so there is little to repair. A 3B model is also a weak judge of its own
+work. The workflow adds follow-up questions, new searches, claim removal and a trace. I would use C by
+default and send a question to the workflow only when the evidence is weak. Measuring this was more
+useful than assuming that more agents are better.
 
 **Is the evaluation fair?** I wrote the documents and the questions, so the set is small and matches
 the documents well. Prompts were tuned on 16 questions, and the results are reported on the other
@@ -156,4 +169,4 @@ Then OCR, and learning from the feedback buttons.
 4. Ask for something that is not documented and show the refusal.
 5. Switch to Baseline and ask the same question.
 6. Incidents: paste a log with a password in it. The stored report shows `[REDACTED]`.
-7. Evaluation: explain the table, first the gain and then the cost in time.
+7. Evaluation: explain the table, including that the workflow did not win.

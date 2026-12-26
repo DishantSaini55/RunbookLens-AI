@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 648 346" width="648" role="img" aria-label="Answer quality" font-family="system-ui, sans-serif">
+<rect width="648" height="346" rx="8" fill="#ffffff"/>
+<text x="24" y="30" font-size="16" font-weight="600" fill="#17211f">Answer quality</text>
+<text x="24" y="50" font-size="12" fill="#566460">Percent. 41 held-out questions. Higher is better.</text>
+<line x1="24" x2="624" y1="284" y2="284" stroke="#d8dfdc"/>
+<path d="M48.0 284V129.4q0 -4 4 -4h16q4 0 4 4V284z" fill="#257de0"/><text x="60.0" y="120.4" font-size="11" text-anchor="middle" fill="#17211f">79</text>
+<path d="M74.0 284V117.3q0 -4 4 -4h16q4 0 4 4V284z" fill="#f47230"/><text x="86.0" y="108.3" font-size="11" text-anchor="middle" fill="#17211f">85</text>
+<path d="M100.0 284V121.8q0 -4 4 -4h16q4 0 4 4V284z" fill="#00b894"/><text x="112.0" y="112.8" font-size="11" text-anchor="middle" fill="#17211f">83</text>
+<path d="M126.0 284V121.3q0 -4 4 -4h16q4 0 4 4V284z" fill="#f2a600"/><text x="138.0" y="112.3" font-size="11" text-anchor="middle" fill="#17211f">83</text>
+<text x="99.0" y="302" font-size="12" text-anchor="middle" fill="#17211f">Key facts</text>
+<path d="M198.0 284V126.7q0 -4 4 -4h16q4 0 4 4V284z" fill="#257de0"/><text x="210.0" y="117.7" font-size="11" text-anchor="middle" fill="#17211f">81</text>
+<path d="M224.0 284V132.6q0 -4 4 -4h16q4 0 4 4V284z" fill="#f47230"/><text x="236.0" y="123.6" font-size="11" text-anchor="middle" fill="#17211f">78</text>
+<path d="M250.0 284V129.9q0 -4 4 -4h16q4 0 4 4V284z" fill="#00b894"/><text x="262.0" y="120.9" font-size="11" text-anchor="middle" fill="#17211f">79</text>
+<path d="M276.0 284V125.6q0 -4 4 -4h16q4 0 4 4V284z" fill="#f2a600"/><text x="288.0" y="116.6" font-size="11" text-anchor="middle" fill="#17211f">81</text>
+<text x="249.0" y="302" font-size="12" text-anchor="middle" fill="#17211f">Citations</text>
+<path d="M348.0 284V102.6q0 -4 4 -4h16q4 0 4 4V284z" fill="#257de0"/><text x="360.0" y="93.6" font-size="11" text-anchor="middle" fill="#17211f">93</text>
+<path d="M374.0 284V92.9q0 -4 4 -4h16q4 0 4 4V284z" fill="#f47230"/><text x="386.0" y="83.9" font-size="11" text-anchor="middle" fill="#17211f">98</text>
+<path d="M400.0 284V97.8q0 -4 4 -4h16q4 0 4 4V284z" fill="#00b894"/><text x="412.0" y="88.8" font-size="11" text-anchor="middle" fill="#17211f">95</text>
+<path d="M426.0 284V102.6q0 -4 4 -4h16q4 0 4 4V284z" fill="#f2a600"/><text x="438.0" y="93.6" font-size="11" text-anchor="middle" fill="#17211f">93</text>
+<text x="399.0" y="302" font-size="12" text-anchor="middle" fill="#17211f">Refusal accuracy</text>
+<path d="M498.0 284V88.0q0 -4 4 -4h16q4 0 4 4V284z" fill="#257de0"/><text x="510.0" y="79.0" font-size="11" text-anchor="middle" fill="#17211f">100</text>
+<path d="M524.0 284V88.0q0 -4 4 -4h16q4 0 4 4V284z" fill="#f47230"/><text x="536.0" y="79.0" font-size="11" text-anchor="middle" fill="#17211f">100</text>
+<path d="M550.0 284V88.0q0 -4 4 -4h16q4 0 4 4V284z" fill="#00b894"/><text x="562.0" y="79.0" font-size="11" text-anchor="middle" fill="#17211f">100</text>
+<path d="M576.0 284V88.0q0 -4 4 -4h16q4 0 4 4V284z" fill="#f2a600"/><text x="588.0" y="79.0" font-size="11" text-anchor="middle" fill="#17211f">100</text>
+<text x="549.0" y="302" font-size="12" text-anchor="middle" fill="#17211f">Refused when it should</text>
+<rect x="24" y="320" width="10" height="10" rx="2" fill="#257de0"/><text x="39" y="329" font-size="12" fill="#17211f">A: Vector only</text>
+<rect x="136.2" y="320" width="10" height="10" rx="2" fill="#f47230"/><text x="151.2" y="329" font-size="12" fill="#17211f">B: Vector + BM25 + RRF</text>
+<rect x="298.79999999999995" y="320" width="10" height="10" rx="2" fill="#00b894"/><text x="313.79999999999995" y="329" font-size="12" fill="#17211f">C: Hybrid + reranking</text>
+<rect x="455.0999999999999" y="320" width="10" height="10" rx="2" fill="#f2a600"/><text x="470.0999999999999" y="329" font-size="12" fill="#17211f">D: Agentic (LangGraph)</text>
+</svg>
