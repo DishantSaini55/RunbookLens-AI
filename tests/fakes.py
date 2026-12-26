@@ -65,10 +65,11 @@ class ScriptedLLM:
         self.outputs: dict[str, list[Reply]] = {
             "QueryClassification": [st.QueryClassification(category="knowledge")],
             "StandaloneQuestion": [lambda m: st.StandaloneQuestion(question=_last_question(m))],
-            "EvidenceAssessment": [st.EvidenceAssessment(reasoning="ok", sufficient=True)],
+            "EvidenceAssessment": [_quote_first_source],
             "RewrittenQuery": [st.RewrittenQuery(query="rewritten query")],
-            "GroundednessCheck": [st.GroundednessCheck()],
-            "AnswerQuality": [st.AnswerQuality(addresses_question=True)],
+            "GroundednessCheck": [st.GroundednessCheck(unsupported_claims=[])],
+            "ClaimVerdict": [st.ClaimVerdict(verdict="not_mentioned")],
+            "AnswerQuality": [st.AnswerQuality(reason="ok", response="direct")],
             "IncidentDraft": [
                 IncidentDraft(
                     summary="s",
@@ -108,3 +109,9 @@ class ScriptedLLM:
 
 def _last_question(messages: list) -> str:
     return messages[-1][1].rsplit("Last question: ", 1)[-1]
+
+
+def _quote_first_source(messages: list) -> st.EvidenceAssessment:
+    """What a good model does: copy a real line from the first source."""
+    source = messages[-1][1].split("<source ", 1)[1].split(">\n", 1)[1].split("\n</source>")[0]
+    return st.EvidenceAssessment(supporting_quote=source.strip()[:200], coverage="full", missing="")

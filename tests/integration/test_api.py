@@ -115,7 +115,9 @@ def test_unavailable_model_is_an_error_and_never_an_answer(client, llm):
 
 def test_unanswerable_question_returns_the_insufficient_state(client, llm):
     upload(client, ("db.md", POOL))
-    llm.outputs["EvidenceAssessment"] = [EvidenceAssessment(reasoning="no", sufficient=False)]
+    llm.outputs["EvidenceAssessment"] = [
+        EvidenceAssessment(supporting_quote="", coverage="none", missing="")
+    ]
     answer = client.post(f"{API}/query", json={"question": "pool colour?"}).json()
     assert (answer["status"], answer["citations"]) == ("insufficient_evidence", [])
 

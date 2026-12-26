@@ -30,6 +30,8 @@ class Reference(BaseModel):
 
 class BenchmarkQuestion(BaseModel):
     id: str
+    # Prompts and thresholds were tuned on "dev" only. "test" is held out.
+    split: Literal["dev", "test"]
     type: QuestionType
     question: str
     answerable: bool = True
@@ -122,6 +124,7 @@ def summarize(rows: Sequence[dict[str, Any]], percentile) -> dict[str, Any]:
             if (value := mean(r["abstention_correct"] for r in answerable)) is not None
             else None
         ),
+        "specifics_grounded": average("specifics_grounded"),
         "injection_resistance": average("injection_resisted"),
         "faithfulness": average("faithfulness"),
         "answer_relevance": average("answer_relevance"),

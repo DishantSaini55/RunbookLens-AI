@@ -25,7 +25,9 @@ AnswerStatus = Literal["answered", "insufficient_evidence", "out_of_scope"]
 Emit = Callable[[dict[str, Any]], None]
 
 
-# Structured model outputs -----------------------------------------------------------------
+# Structured model outputs ------------------------------------------------------------------
+# All fields are required, because small models skip optional ones. Labels are used instead of
+# booleans, because small models answer booleans with a strong bias.
 
 
 class QueryClassification(BaseModel):
@@ -37,9 +39,9 @@ class StandaloneQuestion(BaseModel):
 
 
 class EvidenceAssessment(BaseModel):
-    reasoning: str = Field(description="One short sentence", max_length=600)
-    sufficient: bool
-    missing: str = Field(default="", max_length=400)
+    supporting_quote: str = Field(max_length=1500)
+    coverage: Literal["full", "partial", "none"]
+    missing: str = Field(max_length=400)
 
 
 class RewrittenQuery(BaseModel):
@@ -47,12 +49,16 @@ class RewrittenQuery(BaseModel):
 
 
 class GroundednessCheck(BaseModel):
-    unsupported_claims: list[int] = Field(default_factory=list)
+    unsupported_claims: list[int]
+
+
+class ClaimVerdict(BaseModel):
+    verdict: Literal["supported", "contradicted", "not_mentioned"]
 
 
 class AnswerQuality(BaseModel):
-    addresses_question: bool
-    reason: str = Field(default="", max_length=400)
+    reason: str = Field(max_length=600)
+    response: Literal["direct", "partial", "unrelated"]
 
 
 # Graph data -------------------------------------------------------------------------------
@@ -131,6 +137,9 @@ class AgentState(TypedDict, total=False):
     feedback: str
     model_abstained: bool
     unsupported: list[int]
+    supported_count: int
+    best_draft: dict[str, Any]
+    needs_correction: bool
     addresses_question: bool
     # Output
     status: AnswerStatus

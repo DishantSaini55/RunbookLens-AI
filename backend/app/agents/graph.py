@@ -23,16 +23,19 @@ from app.agents import claims as c
 from app.agents import prompts
 from app.agents.grounding import (
     OVERRULE_SUPPORT,
+    QUOTE_SUPPORT,
     build_context,
     finalize_citations,
     is_abstention,
     render_context,
     repair_citations,
+    titled_sources,
 )
 from app.agents.state import (
     AgentState,
     AnswerQuality,
     AnswerResult,
+    ClaimVerdict,
     EvidenceAssessment,
     GroundednessCheck,
     QueryClassification,
@@ -309,13 +312,15 @@ class AgentWorkflow:
         )
 
     def assess_evidence(self, state: AgentState, ctx: RunContext) -> NodeOutput:
+        """Ask for a quote instead of an opinion, then check that the quote is real."""
         evidence = state["evidence"]
         if not evidence:
             return (
                 {"sufficient": False, "missing": "No relevant passage was found."},
                 {"sufficient": False, "reason": "no relevant passage"},
             )
-        if self._reading(state):
+        if self._reading(state) or state.get("sufficient"):
+            # Evidence is only ever added, so an earlier positive result still holds.
             return {"sufficient": True, "missing": ""}, {"sufficient": True}
         texts, used, _ = build_context(evidence, ctx.params.max_context_chars)
         verdict = ctx.llm.structured(
@@ -329,11 +334,18 @@ class AgentWorkflow:
             ],
             EvidenceAssessment,
         )
+        quote = verdict.supporting_quote.strip()
+        verified = any(c.lexical_support(quote, text) >= QUOTE_SUPPORT for text in texts)
+        # A made-up quote is a warning sign. A missing one is not: the generator may still
+        # abstain, and every claim is checked afterwards.
+        sufficient = verdict.coverage != "none" and (verified or not quote)
         return (
-            {"sufficient": verdict.sufficient, "missing": verdict.missing},
+            {"sufficient": sufficient, "missing": verdict.missing},
             {
-                "sufficient": verdict.sufficient,
-                "reason": verdict.reasoning,
+                "sufficient": sufficient,
+                "coverage": verdict.coverage,
+                "quote": quote[:300],
+                "quote_verified": verified,
                 "missing": verdict.missing,
             },
         )
@@ -381,6 +393,7 @@ class AgentWorkflow:
                 "context": texts,
                 "context_chunks": used,
                 "generation_attempts": 0,
+                "supported_count": -1,
                 "feedback": "",
                 "warnings": warnings,
             },
@@ -411,6 +424,7 @@ class AgentWorkflow:
             "model_abstained": abstained,
         }
         if abstained:
+            update["sufficient"] = False
             update["missing"] = "The passages found so far do not contain the answer."
         return update, {"attempt": attempt, "characters": len(draft), "abstained": abstained}
 
@@ -434,17 +448,23 @@ class AgentWorkflow:
         )
 
     def check_groundedness(self, state: AgentState, ctx: RunContext) -> NodeOutput:
-        """Combine exact checks on numbers and commands with the model's reading of meaning."""
-        claims, sources = c.split_claims(state["draft"]), state["context"]
+        """Combine exact checks on numbers and commands with the model's reading of meaning.
+
+        A model that lists problems tends to list too many. Each claim it flags is therefore
+        checked again on its own, against the sources that the claim cites.
+        """
+        claims = c.split_claims(state["draft"])
+        sources = titled_sources(state["context"], state["context_chunks"])
         if not claims:
-            return {"unsupported": [], "feedback": ""}, {"claims": 0}
+            return {"unsupported": [], "needs_correction": True}, {"claims": 0}
         numbered = "\n".join(f"{claim.index}. {claim.text}" for claim in claims)
         verdict = ctx.llm.structured(
             [
                 ("system", prompts.GROUNDEDNESS),
                 (
                     "human",
-                    f"<sources>\n{render_context(sources, state['context_chunks'])}\n</sources>"
+                    f"<sources>\n{render_context(state['context'], state['context_chunks'])}"
+                    "\n</sources>"
                     f"\n\nClaims:\n{numbered}",
                 ),
             ],
@@ -454,25 +474,61 @@ class AgentWorkflow:
         problems: dict[int, str] = {}
         for claim in claims:
             cited = [sources[m - 1] for m in claim.markers]
-            invented = c.invented_specifics(claim.text, sources)
+            # Values from the question are not invented by the model.
+            invented = c.invented_specifics(claim.text, [*sources, state["standalone_question"]])
             support = max((c.lexical_support(claim.text, s) for s in cited or sources), default=0)
             if invented:
                 problems[claim.index] = f"not in the sources: {', '.join(invented[:4])}"
-            elif claim.index in flagged and support < OVERRULE_SUPPORT:
+            elif (
+                claim.index in flagged
+                and support < OVERRULE_SUPPORT
+                and not self._confirm(claim.text, cited or sources, ctx)
+            ):
                 problems[claim.index] = "not supported by the sources"
             elif not claim.markers:
                 problems[claim.index] = "has no source"
-        by_index = {claim.index: claim.text for claim in claims}
-        feedback = "\n".join(f'- "{by_index[i][:160]}": {why}' for i, why in problems.items())
         supported = len(claims) - len(problems)
+        detail = {
+            "claims": len(claims),
+            "supported": supported,
+            "problems": list(problems.values()),
+        }
+        if supported < state["supported_count"]:
+            # The correction made it worse. Keep the earlier draft and stop correcting.
+            return {**state["best_draft"], "needs_correction": False}, {
+                **detail,
+                "kept_earlier_draft": True,
+            }
+        by_index = {claim.index: claim.text for claim in claims}
+        best = {
+            "draft": state["draft"],
+            "unsupported": sorted(problems),
+            "checks": {"claims": len(claims), "supported_claims": supported},
+        }
         return (
             {
-                "unsupported": sorted(problems),
-                "feedback": feedback,
-                "checks": {"claims": len(claims), "supported_claims": supported},
+                **best,
+                "best_draft": best,
+                "supported_count": supported,
+                "needs_correction": bool(problems),
+                "feedback": "\n".join(
+                    f'- "{by_index[i][:160]}": {why}' for i, why in problems.items()
+                ),
             },
-            {"claims": len(claims), "supported": supported, "problems": list(problems.values())},
+            detail,
         )
+
+    @staticmethod
+    def _confirm(claim: str, sources: list[str], ctx: RunContext) -> bool:
+        text, _ = c.remove_unknown_markers("\n\n".join(sources), ())
+        verdict = ctx.llm.structured(
+            [
+                ("system", prompts.CLAIM_CHECK),
+                ("human", f"<source>\n{text}\n</source>\n\nClaim: {claim}"),
+            ],
+            ClaimVerdict,
+        )
+        return verdict.verdict == "supported"
 
     def evaluate_answer(self, state: AgentState, ctx: RunContext) -> NodeOutput:
         answer = c.drop_claims(state["draft"], state["unsupported"], c.split_claims(state["draft"]))
@@ -483,10 +539,11 @@ class AgentWorkflow:
             ],
             AnswerQuality,
         )
-        update: dict[str, Any] = {"addresses_question": verdict.addresses_question}
-        if not verdict.addresses_question:
+        related = verdict.response != "unrelated"
+        update: dict[str, Any] = {"addresses_question": related}
+        if not related:
             update["missing"] = verdict.reason
-        return update, {"addresses_question": verdict.addresses_question, "reason": verdict.reason}
+        return update, {"response": verdict.response, "reason": verdict.reason}
 
     def finalize(self, state: AgentState, ctx: RunContext) -> NodeOutput:
         retries = max(state.get("retrieval_attempts", 1) - 1, 0) + max(
@@ -540,7 +597,10 @@ def after_route(state: AgentState) -> str:
 
 def after_assessment(state: AgentState, runtime: Runtime[RunContext]) -> str:
     if state["sufficient"]:
-        return "build_context"
+        # A new search that found nothing new would only produce the same answer again.
+        previous = [chunk.id for chunk in state.get("context_chunks", [])]
+        current = [chunk.id for chunk in state["evidence"]]
+        return "finalize" if previous and set(current) <= set(previous) else "build_context"
     return "rewrite_query" if _retries_left(state, runtime) else "finalize"
 
 
@@ -558,12 +618,10 @@ def after_citations(state: AgentState, runtime: Runtime[RunContext]) -> str:
 
 
 def after_groundedness(state: AgentState, runtime: Runtime[RunContext]) -> str:
-    if state["unsupported"]:
-        if state["generation_attempts"] <= runtime.context.params.max_retries:
-            return "generate_answer"
-        if not _is_answerable(state):
-            return "finalize"
-    return "evaluate_answer"
+    retry = state["generation_attempts"] <= runtime.context.params.max_retries
+    if state["needs_correction"] and retry:
+        return "generate_answer"
+    return "evaluate_answer" if _is_answerable(state) else "finalize"
 
 
 def after_evaluation(state: AgentState, runtime: Runtime[RunContext]) -> str:

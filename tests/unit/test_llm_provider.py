@@ -80,7 +80,7 @@ def test_empty_answers_are_errors(client):
 
 
 def test_structured_output_is_retried_until_it_is_valid(client):
-    good = AnswerQuality(addresses_question=True)
+    good = AnswerQuality(reason="ok", response="direct")
     llm = client({"parsed": None, "parsing_error": ValueError()}, {"parsed": good})
     assert llm.structured(MESSAGES, AnswerQuality) == good
     with pytest.raises(LLMResponseError):

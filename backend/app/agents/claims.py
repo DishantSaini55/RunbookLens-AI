@@ -15,12 +15,30 @@ _GROUP = re.compile(
     re.IGNORECASE,
 )
 MARKER = re.compile(r"\[(\d{1,3})\]")
+_LEADING = re.compile(
+    r"^(?P<item>\s*(?:(?:[-*+]|\d{1,2}[.)])\s+)?)(?P<marks>(?:\[\d{1,3}\]\s*)+)(?=[A-Z`*])"
+)
 _FENCE = re.compile(r"^\s*(?:```|~~~)")
 _BULLET = re.compile(r"^\s*(?:[-*+]|\d{1,2}[.)])\s+")
 # A sentence end, any markers that follow it, then the start of the next sentence.
 _SENTENCE = re.compile(r"[.!?](?:\s*\[\d{1,3}\])*(\s+)(?=[A-Z`*\"'(])")
 _ABBREVIATION = re.compile(r"(?:\b(?:e\.g|i\.e|etc|vs|approx|no)|\b\d)$", re.IGNORECASE)
 _CODE = re.compile(r"`([^`\n]+)`")
+_NUMBER_WORDS = [
+    "zero",
+    "one",
+    "two",
+    "three",
+    "four",
+    "five",
+    "six",
+    "seven",
+    "eight",
+    "nine",
+    "ten",
+    "eleven",
+    "twelve",
+]
 _NUMBER = re.compile(r"(?<![\w.])\d+(?:[.,]\d+)*(?![\w]*\])")
 
 
@@ -34,10 +52,24 @@ class Claim:
 
 
 def normalize_markers(answer: str) -> str:
-    """Turn ``[1, 2]`` and ``[Source 3]`` into ``[1][2]`` and ``[3]``."""
-    return _GROUP.sub(
+    """Turn ``[1, 2]`` and ``[Source 3]`` into ``[1][2]`` and ``[3]``.
+
+    A marker in front of a sentence moves behind the sentence, where it belongs.
+    """
+    answer = _GROUP.sub(
         lambda match: "".join(f"[{int(n)}]" for n in re.findall(r"\d+", match[1])), answer
     )
+    lines = []
+    for line in answer.split("\n"):
+        leading = _LEADING.match(line)
+        if leading:
+            rest = leading["item"] + line[leading.end() :]
+            claims = split_claims(rest)
+            if claims and not claims[0].markers:
+                rest = attach_markers(rest, {1: markers_in(leading["marks"])[0]}, claims)
+            line = rest
+        lines.append(line)
+    return "\n".join(lines)
 
 
 def markers_in(text: str) -> list[int]:
@@ -83,7 +115,8 @@ def split_claims(answer: str) -> list[Claim]:
             words = re.findall(r"\w+", text)
             lead_in = text.rstrip("* ").endswith(":")
             label = re.fullmatch(r"\*\*[^*]+\*\*:?", text) is not None
-            if len(words) >= 3 and not lead_in and not label:
+            enough = len(words) >= 2 or any(word[0].isdigit() for word in words)
+            if enough and not lead_in and not label:
                 claims.append(
                     Claim(
                         index=len(claims) + 1,
@@ -110,6 +143,9 @@ def invented_specifics(claim: str, sources: Sequence[str]) -> list[str]:
     found without asking a model.
     """
     corpus = re.sub(r"\s+", " ", "\n".join(sources)).lower()
+    corpus += " " + " ".join(
+        str(value) for value, word in enumerate(_NUMBER_WORDS) if re.search(rf"\b{word}\b", corpus)
+    )
     missing = []
     for code in _CODE.findall(claim):
         if re.sub(r"\s+", " ", code.strip()).lower() not in corpus:
@@ -140,7 +176,8 @@ def drop_claims(answer: str, indexes: Iterable[int], claims: Sequence[Claim]) ->
     for claim in sorted(claims, key=lambda c: -c.start):
         if claim.index in unwanted:
             answer = answer[: claim.start] + answer[claim.end :]
-    empty_item = re.compile(r"\s*(?:[-*+]|\d{1,2}[.)])\s*")
+    # Also drop what a removed claim leaves behind: a bare bullet or bare markers.
+    empty_item = re.compile(r"\s*(?:(?:[-*+]|\d{1,2}[.)])\s*(?:\[\d+\]\s*)*|(?:\[\d+\]\s*)+)")
     lines = [line for line in answer.split("\n") if not empty_item.fullmatch(line)]
     return re.sub(r"\n{3,}", "\n\n", "\n".join(lines)).strip()
 

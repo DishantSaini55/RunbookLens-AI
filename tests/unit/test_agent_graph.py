@@ -7,6 +7,7 @@ import pytest
 from app.agents.graph import INSUFFICIENT_TEXT, OUT_OF_SCOPE_TEXT
 from app.agents.state import (
     AnswerQuality,
+    ClaimVerdict,
     EvidenceAssessment,
     GroundednessCheck,
     QueryClassification,
@@ -20,7 +21,10 @@ from fakes import ScriptedLLM
 
 QUESTION = "How do I fix connection pool exhaustion?"
 GOOD = "Run `SHOW POOLS;` in PgBouncer [1]. Raise the pool size to at most 50 connections [1]."
-WEAK = EvidenceAssessment(reasoning="no", sufficient=False, missing="the limit")
+REAL_QUOTE = EvidenceAssessment(
+    supporting_quote="Run `SHOW POOLS;` in PgBouncer.", coverage="full", missing=""
+)
+WEAK = EvidenceAssessment(supporting_quote="", coverage="none", missing="the limit")
 
 
 def run(container, llm, question=QUESTION, *, history=None, deadline=60, emit=None, **changes):
@@ -59,7 +63,7 @@ def test_good_answer_visits_every_stage_once(library):
 def test_weak_evidence_rewrites_the_query_and_searches_again(library):
     llm = ScriptedLLM(
         GOOD,
-        EvidenceAssessment=[WEAK, EvidenceAssessment(reasoning="ok", sufficient=True)],
+        EvidenceAssessment=[WEAK, REAL_QUOTE],
         RewrittenQuery=RewrittenQuery(query="PgBouncer pool size limit"),
     )
     result = run(library, llm)
@@ -77,6 +81,14 @@ def test_retrieval_retries_are_bounded_and_end_in_abstention(library, max_retrie
     assert result.citations == []
 
 
+def test_invented_quote_does_not_count_as_evidence(library):
+    fake = EvidenceAssessment(
+        supporting_quote="The moon is made of cheese", coverage="full", missing=""
+    )
+    result = run(library, ScriptedLLM(GOOD, EvidenceAssessment=fake), max_retries=0)
+    assert result.status == "insufficient_evidence"
+
+
 def test_repeated_rewrites_still_produce_a_new_query(library):
     llm = ScriptedLLM(EvidenceAssessment=WEAK, RewrittenQuery=RewrittenQuery(query=QUESTION))
     result = run(library, llm, max_retries=1)
@@ -91,10 +103,20 @@ def test_no_relevant_passage_abstains_without_asking_the_model(library):
     assert not llm.calls["answer"]
 
 
-def test_model_abstention_is_respected(library):
-    result = run(library, ScriptedLLM("INSUFFICIENT_EVIDENCE"), max_retries=1)
+def test_model_abstention_leads_to_a_new_search_and_is_then_respected(library):
+    llm = ScriptedLLM(
+        "INSUFFICIENT_EVIDENCE", RewrittenQuery=RewrittenQuery(query="Redis memory limit")
+    )
+    result = run(library, llm, max_retries=1)
     assert nodes(result).count("generate_answer") == 2
     assert result.status == "insufficient_evidence"
+
+
+def test_facts_from_a_document_title_are_not_treated_as_invented(library):
+    library.ingestion.upload("INC-2077-billing.md", b"# Report\nBilling stopped after a release.")
+    llm = ScriptedLLM("INC-2077 stopped billing after a release [1].")
+    result = run(library, llm, "Why did billing stop after the release?")
+    assert "INC-2077" in result.answer
 
 
 def test_out_of_scope_question_is_refused(library):
@@ -167,12 +189,46 @@ def test_citation_of_an_unknown_source_never_reaches_the_user(library):
     assert result.checks["invalid_citations_removed"] == 1
 
 
+def test_flagged_claim_is_confirmed_before_it_is_removed(library):
+    paraphrase = "Exhaustion means that clients wait for free slots [1]."
+    flag = GroundednessCheck(unsupported_claims=[3])
+    kept = ScriptedLLM(
+        f"{GOOD} {paraphrase}",
+        GroundednessCheck=flag,
+        ClaimVerdict=ClaimVerdict(verdict="supported"),
+    )
+    assert "clients wait" in run(library, kept).answer
+    removed = ScriptedLLM(f"{GOOD} {paraphrase}", GroundednessCheck=flag)
+    assert "clients wait" not in run(library, removed).answer
+
+
+def test_correction_that_makes_it_worse_is_discarded(library):
+    llm = ScriptedLLM([f"{GOOD} Wait 77 minutes [1].", "Wait 88 minutes [1]."])
+    result = run(library, llm)
+    assert "SHOW POOLS" in result.answer
+    assert "77" not in result.answer
+    assert "88" not in result.answer
+
+
+def test_search_without_new_evidence_does_not_repeat_the_answer(library):
+    llm = ScriptedLLM(
+        GOOD,
+        AnswerQuality=AnswerQuality(reason="other topic", response="unrelated"),
+        RewrittenQuery=RewrittenQuery(query="connection pool exhaustion"),
+    )
+    result = run(library, llm)
+    assert nodes(result).count("generate_answer") == 1
+    assert result.status == "answered"
+    assert any("only in part" in warning for warning in result.warnings)
+
+
 def test_answer_that_misses_the_question_triggers_a_new_search(library):
     llm = ScriptedLLM(
         GOOD,
+        RewrittenQuery=RewrittenQuery(query="Redis memory limit"),
         AnswerQuality=[
-            AnswerQuality(addresses_question=False, reason="no limit given"),
-            AnswerQuality(addresses_question=True),
+            AnswerQuality(reason="no limit given", response="unrelated"),
+            AnswerQuality(reason="ok", response="direct"),
         ],
     )
     result = run(library, llm)

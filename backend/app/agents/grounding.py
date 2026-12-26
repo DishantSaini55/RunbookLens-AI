@@ -10,7 +10,8 @@ from app.agents.state import CitationData
 from app.retrieval.types import RetrievedChunk
 
 ATTACH_SUPPORT = 0.6  # lexical overlap needed to attach a citation the model forgot
-OVERRULE_SUPPORT = 0.75  # overlap at which text evidence outweighs the model's judgement
+QUOTE_SUPPORT = 0.8  # share of a quote's words that must occur in one source
+OVERRULE_SUPPORT = 0.6  # overlap at which text evidence outweighs the model's judgement
 
 
 def build_context(
@@ -34,17 +35,25 @@ def build_context(
     return texts, used, removed_total
 
 
+def source_title(chunk: RetrievedChunk) -> str:
+    place = [chunk.document_name]
+    if chunk.section:
+        place.append(chunk.section)
+    if chunk.page:
+        place.append(f"page {chunk.page}")
+    return neutralize(" | ".join(place).replace('"', "'").replace("\n", " "))[0]
+
+
 def render_context(texts: Sequence[str], chunks: Sequence[RetrievedChunk]) -> str:
-    blocks = []
-    for number, (text, chunk) in enumerate(zip(texts, chunks, strict=True), start=1):
-        place = [chunk.document_name]
-        if chunk.section:
-            place.append(chunk.section)
-        if chunk.page:
-            place.append(f"page {chunk.page}")
-        title, _ = neutralize(" | ".join(place).replace('"', "'").replace("\n", " "))
-        blocks.append(f'<source id="{number}" title="{title}">\n{text}\n</source>')
-    return "\n\n".join(blocks)
+    return "\n\n".join(
+        f'<source id="{number}" title="{source_title(chunk)}">\n{text}\n</source>'
+        for number, (text, chunk) in enumerate(zip(texts, chunks, strict=True), start=1)
+    )
+
+
+def titled_sources(texts: Sequence[str], chunks: Sequence[RetrievedChunk]) -> list[str]:
+    """What the model saw of each source. Titles hold facts too, such as an incident number."""
+    return [f"{source_title(c)}\n{text}" for text, c in zip(texts, chunks, strict=True)]
 
 
 def repair_citations(answer: str, texts: Sequence[str]) -> tuple[str, list[int], int]:

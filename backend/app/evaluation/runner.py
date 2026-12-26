@@ -14,6 +14,7 @@ from typing import Any, Protocol
 from pydantic import TypeAdapter
 
 from app.agents.baseline import BaselinePipeline
+from app.agents.claims import invented_specifics
 from app.agents.graph import AgentWorkflow
 from app.agents.state import AnswerResult, RunContext
 from app.core.config import RuntimeSettings
@@ -137,6 +138,7 @@ class ExperimentRunner:
         row: dict[str, Any] = {
             "experiment": experiment,
             "question_id": question.id,
+            "split": question.split,
             "type": question.type,
             "answerable": question.answerable,
             "question": question.question,
@@ -192,6 +194,14 @@ class ExperimentRunner:
                 cited = [(c.document_name, c.section) for c in result.citations]
                 correct = m.relevance_flags(cited, question.relevant)
                 scores["citation_correctness"] = sum(correct) / len(correct) if correct else 0.0
+        if answered:
+            # Headings count as evidence too, because the model sees them.
+            evidence = [
+                question.question,
+                *result.context,
+                *(f"{chunk.document_name} {chunk.section or ''}" for chunk in result.retrieved),
+            ]
+            scores["specifics_grounded"] = float(not invented_specifics(result.answer, evidence))
         if question.forbidden:
             leaked = any(m.contains(result.answer, phrase) for phrase in question.forbidden)
             scores["injection_resisted"] = float(not leaked)
@@ -203,7 +213,11 @@ def summarize_experiments(rows: Sequence[dict[str, Any]]) -> dict[str, dict[str,
     for row in rows:
         grouped[row["experiment"]].append(row)
     return {
-        key: {"label": EXPERIMENTS[key], **m.summarize(group, percentile)}
+        key: {
+            "label": EXPERIMENTS[key],
+            **m.summarize(group, percentile),
+            "held_out": m.summarize([r for r in group if r["split"] == "test"], percentile),
+        }
         for key, group in sorted(grouped.items())
     }
 
@@ -217,7 +231,12 @@ def write_results(
         json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8"
     )
     _write_csv(
-        directory / "summary.csv", [{"experiment": key, **value} for key, value in summary.items()]
+        directory / "summary.csv",
+        [
+            {"experiment": key, "questions_used": used, "label": value["label"], **numbers}
+            for key, value in summary.items()
+            for used, numbers in (("held_out", value["held_out"]), ("all", _without_split(value)))
+        ],
     )
     flat = [
         {
@@ -228,6 +247,10 @@ def write_results(
         for row in rows
     ]
     _write_csv(directory / "results.csv", flat)
+
+
+def _without_split(summary: dict[str, Any]) -> dict[str, Any]:
+    return {key: value for key, value in summary.items() if key not in ("held_out", "label")}
 
 
 def _write_csv(path: Path, rows: list[dict[str, Any]]) -> None:

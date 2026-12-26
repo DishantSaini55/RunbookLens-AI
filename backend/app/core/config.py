@@ -45,7 +45,7 @@ class Settings(BaseSettings):
     openai_base_url: str = "https://api.openai.com/v1"
     openai_api_key: SecretStr = SecretStr("")
     llm_structured_method: Literal["json_schema", "function_calling", "json_mode"] = "json_schema"
-    llm_timeout_seconds: float = Field(90, gt=0)
+    llm_timeout_seconds: float = Field(180, gt=0)
     llm_max_retries: int = Field(2, ge=0, le=5)
     llm_max_output_tokens: int = Field(900, ge=64)
 
@@ -71,7 +71,7 @@ class Settings(BaseSettings):
     max_files_per_upload: int = Field(20, ge=1)
     max_uncompressed_mb: int = Field(200, ge=1)
     max_pages: int = Field(2000, ge=1)
-    query_timeout_seconds: float = Field(240, gt=0)
+    query_timeout_seconds: float = Field(300, gt=0)
 
     @field_validator("data_dir", "sample_data_dir", "evaluations_dir")
     @classmethod

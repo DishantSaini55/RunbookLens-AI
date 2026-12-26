@@ -166,7 +166,7 @@ class EvaluationService:
                 if use_judge:
                     from app.evaluation.ragas_judge import RagasJudge
 
-                    judge = RagasJudge(self._container.settings, llm, self._container.embedder)
+                    judge = RagasJudge(llm, self._container.embedder)
                 runner = ExperimentRunner(
                     bench.baseline,
                     bench.workflow,

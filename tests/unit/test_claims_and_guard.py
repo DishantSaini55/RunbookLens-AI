@@ -19,6 +19,18 @@ def test_marker_styles_are_normalised():
     assert c.normalize_markers("array[index] stays") == "array[index] stays"
 
 
+def test_leading_markers_move_behind_the_sentence():
+    text = "[1] The limit is 8 GB. Restart it [2].\n- [3] Check the log."
+    assert (
+        c.normalize_markers(text) == "The limit is 8 GB [1]. Restart it [2].\n- Check the log [3]."
+    )
+
+
+def test_short_answers_are_claims():
+    assert [x.text for x in c.split_claims("15 minutes [1].")] == ["15 minutes."]
+    assert c.split_claims("[1][2]") == []
+
+
 def test_unknown_markers_are_removed():
     assert c.remove_unknown_markers("True [1]. False [9].", {1}) == ("True [1]. False.", [9])
 
@@ -42,10 +54,16 @@ def test_dropping_a_claim_removes_its_empty_list_item():
     assert c.drop_claims(answer, [2], c.split_claims(answer)) == "1. Restart the pod now [1]."
 
 
+def test_bare_markers_are_dropped_with_their_claim():
+    answer = "- Users wait 30 minutes [1].\n\n[2] [1]\n- [2]"
+    assert c.drop_claims(answer, [], c.split_claims(answer)) == "- Users wait 30 minutes [1]."
+
+
 def test_invented_numbers_and_commands_are_found():
     sources = ["Raise the pool from 25 to at most 50. Run `SHOW POOLS;` first."]
     assert c.invented_specifics("Raise it to 50 after `SHOW POOLS;` [1].", sources) == []
     assert c.invented_specifics("Raise it to 500 [1].", sources) == ["500"]
+    assert c.invented_specifics("Locked after 5 attempts.", ["locked after five attempts"]) == []
     assert c.invented_specifics("Run `DROP TABLE x` [1].", sources) == ["DROP TABLE x"]
 
 
