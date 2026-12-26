@@ -40,7 +40,7 @@ class Settings(BaseSettings):
     # LLM
     llm_provider: LLMProviderName = "ollama"
     llm_model: str = ""
-    ollama_base_url: str = "http://localhost:11434"
+    ollama_base_url: str = "http://127.0.0.1:11434"
     ollama_num_ctx: int = Field(8192, ge=2048)
     openai_base_url: str = "https://api.openai.com/v1"
     openai_api_key: SecretStr = SecretStr("")
@@ -119,11 +119,11 @@ class RuntimeSettings(BaseModel):
     @model_validator(mode="after")
     def _consistent(self) -> RuntimeSettings:
         if self.chunk_overlap >= self.chunk_size:
-            raise ValueError("chunk_overlap must be smaller than chunk_size")
+            raise ValueError("Chunk overlap must be smaller than chunk size.")
         if self.candidate_k < self.top_k:
-            raise ValueError("candidate_k must be at least top_k")
+            raise ValueError("Candidates must be at least Top K.")
         if self.rerank_k < self.top_k:
-            raise ValueError("rerank_k must be at least top_k")
+            raise ValueError("Passages to rerank must be at least Top K.")
         return self
 
     @classmethod

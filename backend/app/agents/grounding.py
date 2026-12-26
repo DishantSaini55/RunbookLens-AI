@@ -5,8 +5,10 @@ from __future__ import annotations
 from collections.abc import Sequence
 
 from app.agents import claims as c
+from app.agents import prompts
 from app.agents.guard import neutralize
-from app.agents.state import CitationData
+from app.agents.state import CitationData, ClaimVerdict
+from app.llm.provider import LLMClient
 from app.retrieval.types import RetrievedChunk
 
 ATTACH_SUPPORT = 0.6  # lexical overlap needed to attach a citation the model forgot
@@ -54,6 +56,19 @@ def render_context(texts: Sequence[str], chunks: Sequence[RetrievedChunk]) -> st
 def titled_sources(texts: Sequence[str], chunks: Sequence[RetrievedChunk]) -> list[str]:
     """What the model saw of each source. Titles hold facts too, such as an incident number."""
     return [f"{source_title(c)}\n{text}" for text, c in zip(texts, chunks, strict=True)]
+
+
+def confirm_claim(claim: str, sources: Sequence[str], llm: LLMClient) -> bool:
+    """Ask about one claim alone. Small models judge this far better than a list of claims."""
+    text, _ = c.remove_unknown_markers("\n\n".join(sources), ())
+    verdict = llm.structured(
+        [
+            ("system", prompts.CLAIM_CHECK),
+            ("human", f"<source>\n{text}\n</source>\n\nClaim: {claim}"),
+        ],
+        ClaimVerdict,
+    )
+    return verdict.verdict == "supported"
 
 
 def repair_citations(answer: str, texts: Sequence[str]) -> tuple[str, list[int], int]:

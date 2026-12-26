@@ -11,15 +11,22 @@ import logging
 import queue
 import re
 import threading
-from collections.abc import Iterator
+from collections.abc import AsyncIterator
 from typing import Annotated, Any, Literal
 
+from anyio import to_thread
 from fastapi import APIRouter, Depends, File, Query, Request, Response, UploadFile
 from fastapi.responses import FileResponse, StreamingResponse
 from sqlalchemy import text
 
 from app import __version__
-from app.core.errors import AppError, FileTooLargeError, NotFoundError, ValidationFailedError
+from app.core.errors import (
+    AppError,
+    FileTooLargeError,
+    NotFoundError,
+    StoppedError,
+    ValidationFailedError,
+)
 from app.core.logging import request_id_var
 from app.retrieval.types import SearchFilters
 from app.schemas import api as s
@@ -245,12 +252,18 @@ def query_stream(body: s.QueryRequest, services: Services) -> StreamingResponse:
     Drafts are unverified. Only the ``final`` event carries the checked answer.
     """
     events: queue.Queue[dict[str, Any] | None] = queue.Queue()
+    stopped = threading.Event()
     request_id = request_id_var.get()
+
+    def emit(event: dict[str, Any]) -> None:
+        if stopped.is_set():
+            raise StoppedError("You stopped this answer.")
+        events.put(event)
 
     def work() -> None:
         request_id_var.set(request_id)
         try:
-            message = _ask(body, services, events.put)
+            message = _ask(body, services, emit)
             events.put({"type": "final", "message": message.model_dump(mode="json")})
         except AppError as error:
             events.put({"type": "error", "code": error.code, "message": error.message})
@@ -262,17 +275,22 @@ def query_stream(body: s.QueryRequest, services: Services) -> StreamingResponse:
         finally:
             events.put(None)
 
-    def stream() -> Iterator[str]:
+    async def stream() -> AsyncIterator[str]:
         threading.Thread(target=work, name="query-stream", daemon=True).start()
-        while True:
-            try:
-                event = events.get(timeout=15)
-            except queue.Empty:
-                yield ": keep-alive\n\n"  # keeps proxies from closing a slow stream
-                continue
-            if event is None:
-                return
-            yield f"data: {json.dumps(event, default=str)}\n\n"
+        try:
+            while True:
+                try:
+                    event = await to_thread.run_sync(
+                        lambda: events.get(timeout=15), abandon_on_cancel=True
+                    )
+                except queue.Empty:
+                    yield ": keep-alive\n\n"  # keeps proxies from closing a slow stream
+                    continue
+                if event is None:
+                    return
+                yield f"data: {json.dumps(event, default=str)}\n\n"
+        finally:
+            stopped.set()  # also reached when the browser closes the connection
 
     return StreamingResponse(
         stream(),

@@ -182,7 +182,9 @@ class EvaluationService:
                 config = self.get(run_id).config
                 rows = runner.run(questions, config["experiments"], judge, progress)
             summary = summarize_experiments(rows)
-            write_results(directory, config, summary, rows)
+            # The API serves downloads from the data directory, also for command-line runs.
+            for target in {directory, self.directory(run_id)}:
+                write_results(target, config, summary, rows)
             self._update(
                 run_id,
                 status="completed",

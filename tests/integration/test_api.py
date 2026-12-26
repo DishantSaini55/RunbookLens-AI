@@ -2,8 +2,10 @@
 
 import json
 
-from app.agents.state import EvidenceAssessment
-from app.core.errors import LLMUnavailableError
+import pytest
+
+from app.agents.state import ClaimVerdict, EvidenceAssessment
+from app.core.errors import LLMUnavailableError, StoppedError
 from app.services.incident_service import DraftCause, DraftStep, IncidentDraft
 from conftest import CACHE, POOL
 
@@ -97,6 +99,23 @@ def test_stream_ends_with_the_verified_message(client, llm):
     assert events[0]["type"] == "node_started"
     assert events[-1]["type"] == "final"
     assert events[-1]["message"]["content"] == GOOD
+
+
+def test_a_stopped_answer_ends_the_work_and_is_not_counted_as_a_failure(client, llm):
+    upload(client, ("db.md", POOL))
+    llm.answers = [GOOD]
+    chat = client.app.state.container.chat
+
+    def emit(event):
+        if event["type"] == "draft_token":
+            raise StoppedError("You stopped this answer.")
+
+    with pytest.raises(StoppedError):
+        chat.ask("connection pool exhaustion?", emit=emit)
+    conversation = client.get(f"{API}/conversations").json()[0]["id"]
+    messages = client.get(f"{API}/conversations/{conversation}").json()["messages"]
+    assert [m["content"] for m in messages][1:] == ["You stopped this answer."]
+    assert client.get(f"{API}/dashboard").json()["totals"]["queries"] == 0
 
 
 def test_unavailable_model_is_an_error_and_never_an_answer(client, llm):
@@ -197,6 +216,30 @@ def test_incident_report_separates_facts_from_inference(client, llm):
     assert "incident-billing-down.pdf" in pdf.headers["content-disposition"]
     assert client.get(f"{API}/incidents").json()[0]["id"] == body["id"]
     assert client.delete(f"{API}/incidents/{body['id']}").status_code == 204
+
+
+def test_incident_report_follows_the_newest_procedure(client, llm):
+    old = b"# Recovery\n\nTo recover, clear the cache with `redis-cli FLUSHALL`."
+    new = b"# Recovery\n\nTo recover, expire price keys. Do not run `FLUSHALL` on Redis."
+    upload(client, ("cache-recovery-2023.md", old), ("cache-recovery-2025.md", new))
+    draft = incident_draft()
+    draft.possible_causes = []
+    draft.troubleshooting_steps = [
+        DraftStep(step="Clear the cache with `FLUSHALL`", source_ids=[1]),
+        DraftStep(step="Expire price keys", source_ids=[1]),
+        DraftStep(step="Schedule quarterly training for depot managers", source_ids=[1]),
+    ]
+    llm.outputs["IncidentDraft"] = [draft]
+    llm.outputs["ClaimVerdict"] = [ClaimVerdict(verdict="not_mentioned")]
+    body = {"title": "Cache recovery", "description": "How to recover the cache and clear keys?"}
+    report = client.post(f"{API}/incidents", json=body).json()["report"]
+    assert [(s["step"], s["documented"]) for s in report["troubleshooting_steps"]] == [
+        ("Expire price keys", True),
+        ("Schedule quarterly training for depot managers", False),
+    ]
+    assert [d["document_name"] for d in report["relevant_documents"]] == ["cache-recovery-2025.md"]
+    assert "not to run: FLUSHALL" in report["validation_notes"][0]
+    assert "cache-recovery-2023.md was left out" in report["validation_notes"][1]
 
 
 def test_incident_without_evidence_says_so(client):

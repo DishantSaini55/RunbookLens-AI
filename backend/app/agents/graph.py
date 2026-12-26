@@ -25,6 +25,7 @@ from app.agents.grounding import (
     OVERRULE_SUPPORT,
     QUOTE_SUPPORT,
     build_context,
+    confirm_claim,
     finalize_citations,
     is_abstention,
     render_context,
@@ -35,7 +36,6 @@ from app.agents.state import (
     AgentState,
     AnswerQuality,
     AnswerResult,
-    ClaimVerdict,
     EvidenceAssessment,
     GroundednessCheck,
     QueryClassification,
@@ -482,7 +482,7 @@ class AgentWorkflow:
             elif (
                 claim.index in flagged
                 and support < OVERRULE_SUPPORT
-                and not self._confirm(claim.text, cited or sources, ctx)
+                and not confirm_claim(claim.text, cited or sources, ctx.llm)
             ):
                 problems[claim.index] = "not supported by the sources"
             elif not claim.markers:
@@ -517,18 +517,6 @@ class AgentWorkflow:
             },
             detail,
         )
-
-    @staticmethod
-    def _confirm(claim: str, sources: list[str], ctx: RunContext) -> bool:
-        text, _ = c.remove_unknown_markers("\n\n".join(sources), ())
-        verdict = ctx.llm.structured(
-            [
-                ("system", prompts.CLAIM_CHECK),
-                ("human", f"<source>\n{text}\n</source>\n\nClaim: {claim}"),
-            ],
-            ClaimVerdict,
-        )
-        return verdict.verdict == "supported"
 
     def evaluate_answer(self, state: AgentState, ctx: RunContext) -> NodeOutput:
         answer = c.drop_claims(state["draft"], state["unsupported"], c.split_claims(state["draft"]))
@@ -569,8 +557,11 @@ class AgentWorkflow:
             draft = state["draft"]
             if state["unsupported"]:
                 draft = c.drop_claims(draft, state["unsupported"], c.split_claims(draft))
+                removed = len(state["unsupported"])
                 warnings.append(
-                    f"{len(state['unsupported'])} statement(s) without support were removed."
+                    "One statement without support was removed."
+                    if removed == 1
+                    else f"{removed} statements without support were removed."
                 )
             if not state.get("addresses_question", True):
                 warnings.append("The sources may answer this question only in part.")

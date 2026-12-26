@@ -6,6 +6,7 @@ import re
 import time
 from collections import Counter
 from collections.abc import Callable
+from itertools import chain, zip_longest
 from typing import Any, Literal
 
 from pydantic import BaseModel, Field
@@ -13,8 +14,15 @@ from sqlalchemy import select
 from sqlalchemy.orm import selectinload
 
 from app.agents import prompts
-from app.agents.claims import best_excerpt, invented_specifics
-from app.agents.grounding import build_context, render_context
+from app.agents.claims import best_excerpt, invented_specifics, lexical_support
+from app.agents.conflicts import drop_older_versions, forbidden_command
+from app.agents.grounding import (
+    OVERRULE_SUPPORT,
+    build_context,
+    confirm_claim,
+    render_context,
+    titled_sources,
+)
 from app.agents.guard import neutralize, redact_secrets
 from app.core.config import RuntimeSettings, Settings
 from app.core.errors import NotFoundError, QueryTimeoutError
@@ -38,15 +46,18 @@ class IncidentRequest(BaseModel):
 # What the model fills in. Short lists keep small local models inside the schema.
 
 
+# Sources come first in each item: the model then writes from a source it has already chosen.
+
+
 class DraftCause(BaseModel):
-    cause: str = Field(max_length=500)
+    source_ids: list[int] = Field(max_length=6)
     basis: Literal["documented", "inferred"]
-    source_ids: list[int] = Field(default_factory=list, max_length=6)
+    cause: str = Field(max_length=500)
 
 
 class DraftStep(BaseModel):
+    source_ids: list[int] = Field(max_length=6)
     step: str = Field(max_length=500)
-    source_ids: list[int] = Field(default_factory=list, max_length=6)
 
 
 class IncidentDraft(BaseModel):
@@ -75,7 +86,7 @@ _CODE = re.compile(
     r"\b(?:[A-Z][A-Z0-9]+(?:[-_][A-Z0-9]+)+|[A-Z][a-zA-Z]+(?:Error|Exception)|HTTP[ /]?[45]\d{2})\b"
 )
 _VARIABLE = re.compile(
-    r"\b(?:0x[0-9a-f]+|[0-9a-f]{8}-[0-9a-f-]{27}|\d+(?:\.\d+)*)\b", re.IGNORECASE
+    r"\b(?![45]\d\d\b)(?:0x[0-9a-f]+|[0-9a-f]{8}-[0-9a-f-]{27}|\d+(?:\.\d+)*)\b", re.IGNORECASE
 )
 
 
@@ -123,14 +134,22 @@ class IncidentService:
         params = self._runtime()
         llm = self._llm()
         signals = analyze_logs(request.logs)
-        evidence = self._collect_evidence(request, signals, params)
+        evidence, outdated = drop_older_versions(self._collect_evidence(request, signals, params))
         texts, chunks, _ = build_context(evidence, params.max_context_chars)
         draft = llm.structured(self._messages(request, signals, texts, chunks), IncidentDraft)
+        given = f"{request.title}\n{request.description}\n{request.logs}"
+
+        def supported(claim: str, sources: list[str]) -> bool:
+            overlap = max(lexical_support(claim, source) for source in sources)
+            return overlap >= OVERRULE_SUPPORT or confirm_claim(claim, sources, llm)
+
+        report, citations = _validate(draft, texts, chunks, given, supported)
+        report["validation_notes"].extend(
+            f"{name} was left out because a newer version of it was found." for name in outdated
+        )
         elapsed = time.perf_counter() - started
         if elapsed > self._settings.query_timeout_seconds:
             raise QueryTimeoutError("The report took longer than the configured time limit.")
-        given = f"{request.title}\n{request.description}\n{request.logs}"
-        report, citations = _validate(draft, texts, chunks, given)
         report["log_signals"] = signals.model_dump()
         stored_request = request.model_dump()
         stored_request["logs"] = request.logs[:20_000]
@@ -150,7 +169,11 @@ class IncidentService:
     def _collect_evidence(
         self, request: IncidentRequest, signals: LogSignals, params: RuntimeSettings
     ) -> list[RetrievedChunk]:
-        """Search separately for the description and the errors, then keep the best of all."""
+        """Search for each signal on its own and take the best passage of each in turn.
+
+        One ranking over all signals would let the most frequent symptom, such as HTTP 503, push
+        out the passages about its cause.
+        """
         filters = SearchFilters(document_ids=tuple(request.document_ids))
         description = f"{request.title}. {request.description[:500]}"
         queries = [description]
@@ -159,19 +182,19 @@ class IncidentService:
         if signals.error_codes:
             queries.append(" ".join(signals.error_codes[:5]))
         queries.extend(message for message, _ in signals.top_errors[:2])
-        best: dict[str, RetrievedChunk] = {}
+        rankings: list[list[RetrievedChunk]] = []
         for query in queries:
             result = self._retriever.retrieve(
                 query, strategy="hybrid_rerank", params=params, filters=filters, top_k=6
             )
-            for chunk in result.chunks:
-                score = chunk.rerank_score or 0.0
-                if score >= params.relevance_threshold and (
-                    chunk.id not in best or score > (best[chunk.id].rerank_score or 0.0)
-                ):
-                    best[chunk.id] = chunk
-        ranked = sorted(best.values(), key=lambda chunk: -(chunk.rerank_score or 0.0))
-        return ranked[: max(params.top_k + 3, 8)]
+            rankings.append(
+                [c for c in result.chunks if (c.rerank_score or 0.0) >= params.relevance_threshold]
+            )
+        chosen: dict[str, RetrievedChunk] = {}
+        for chunk in chain.from_iterable(zip_longest(*rankings)):
+            if chunk is not None:
+                chosen.setdefault(chunk.id, chunk)
+        return list(chosen.values())[: max(params.top_k + 3, 8)]
 
     @staticmethod
     def _messages(
@@ -196,7 +219,9 @@ class IncidentService:
                 f"Description:\n{description}\n\n"
                 f"<logs>\n{excerpt or 'none provided'}\n</logs>\n"
                 f"Most frequent errors:\n{neutralize(frequent)[0] or 'none'}\n\n"
-                "Write the incident report.",
+                "Write the incident report. Take every step from a source, with its commands, and "
+                "put the number of that source in source_ids. Leave a list empty when no source "
+                "has a step for it.",
             ),
         ]
 
@@ -231,25 +256,33 @@ class IncidentService:
 
 
 def _validate(
-    draft: IncidentDraft, texts: list[str], chunks: list[RetrievedChunk], given: str
+    draft: IncidentDraft,
+    texts: list[str],
+    chunks: list[RetrievedChunk],
+    given: str,
+    supported: Callable[[str, list[str]], bool],
 ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     """Keep only what the evidence allows.
 
-    * Source numbers that do not exist are removed.
+    * Source numbers that do not exist, or do not support the statement, are removed.
     * A "documented" cause without a source becomes "inferred".
     * A step is marked as general advice when it has no source, and dropped when it contains a
-      command or number that neither a source nor the user's own input contains.
+      command or number that neither a source nor the user's own input contains, or a command
+      that a source forbids.
     """
     numbering: dict[int, int] = {}
     citing: dict[int, list[str]] = {}
     notes: list[str] = []
+    titled = titled_sources(texts, chunks)
 
     def cite(source_ids: list[int], text: str) -> list[int]:
+        known = [source for source in dict.fromkeys(source_ids) if 1 <= source <= len(chunks)]
+        if not known or not supported(text, [titled[source - 1] for source in known]):
+            return []
         markers = []
-        for source in dict.fromkeys(source_ids):
-            if 1 <= source <= len(chunks):
-                markers.append(numbering.setdefault(source, len(numbering) + 1))
-                citing.setdefault(source, []).append(text)
+        for source in known:
+            markers.append(numbering.setdefault(source, len(numbering) + 1))
+            citing.setdefault(source, []).append(text)
         return markers
 
     causes = []
@@ -267,11 +300,16 @@ def _validate(
     def steps(items: list[DraftStep]) -> list[dict[str, Any]]:
         kept = []
         for item in items:
-            invented = invented_specifics(item.step, [*texts, given])
+            invented = invented_specifics(item.step, [*titled, given])
             if invented:
                 notes.append(
                     "A suggested step was removed because no source contains: "
                     + ", ".join(invented[:3])
+                )
+                continue
+            if command := forbidden_command(item.step, texts):
+                notes.append(
+                    f"A suggested step was removed because a source says not to run: {command}"
                 )
                 continue
             markers = cite(item.source_ids, item.step)

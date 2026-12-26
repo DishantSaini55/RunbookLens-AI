@@ -15,7 +15,7 @@ from app.agents.claims import strip_markers
 from app.agents.graph import AgentWorkflow
 from app.agents.state import AnswerResult, Emit, RunContext
 from app.core.config import RuntimeSettings, Settings
-from app.core.errors import AppError, NotFoundError, ValidationFailedError
+from app.core.errors import AppError, NotFoundError, StoppedError, ValidationFailedError
 from app.database.models import (
     Citation,
     Conversation,
@@ -179,7 +179,8 @@ class ChatService:
                     details={"error_code": error.code, "latency_ms": round(latency, 1)},
                 )
             )
-            session.add(QueryMetric(mode=mode, status="error", latency_ms=latency))
+            if not isinstance(error, StoppedError):
+                session.add(QueryMetric(mode=mode, status="error", latency_ms=latency))
 
     def _check_documents(self, filters: SearchFilters) -> None:
         if filters.document_ids:

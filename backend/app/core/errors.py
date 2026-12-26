@@ -47,6 +47,13 @@ class CorruptDocumentError(AppError):
     code = "corrupt_document"
 
 
+class StoppedError(AppError):
+    """The user closed the stream before the answer was ready."""
+
+    status_code = 499
+    code = "stopped"
+
+
 class LLMUnavailableError(AppError):
     """The configured model cannot be reached. Never replaced by a made-up answer."""
 
